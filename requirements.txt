@@ -1,0 +1,9 @@
+requests
+pandas
+sqlalchemy
+psycopg[binary]
+python-dotenv
+pytest
+jupyter
+ipykernel
+ruff
