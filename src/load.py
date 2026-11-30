@@ -23,16 +23,18 @@ DASHBOARD_CSV_PATH = (
 # DATABASE CONNECTION
 # --------------------------------------------------
 
-connection_url = URL.create(
-    drivername="postgresql+psycopg",
-    username=os.getenv("DB_USER"),
-    password=os.getenv("DB_PASSWORD"),
-    host=os.getenv("DB_HOST", "localhost"),
-    port=int(os.getenv("DB_PORT", "5432")),
-    database=os.getenv("DB_NAME"),
-)
+def get_engine():
 
-engine = create_engine(connection_url)
+    connection_url = URL.create(
+        drivername="postgresql+psycopg",
+        username=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASSWORD"),
+        host=os.getenv("DB_HOST", "localhost"),
+        port=int(os.getenv("DB_PORT", "5432")),
+        database=os.getenv("DB_NAME"),
+    )
+
+    return create_engine(connection_url)
 
 
 # --------------------------------------------------
@@ -40,6 +42,8 @@ engine = create_engine(connection_url)
 # --------------------------------------------------
 
 def load_data():
+
+    engine = get_engine()
 
     print("Reading processed data...")
 
