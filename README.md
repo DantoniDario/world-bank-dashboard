@@ -2,31 +2,35 @@
 
 ## Project Overview
 
-An end-to-end data engineering and analytics project using World Bank economic indicators to compare the economic performance of Switzerland, France, Germany, Italy and the United States.
+An end-to-end data engineering and analytics project using World Bank economic indicators to analyse and compare economic performance across 217 individual economies.
 
-The project retrieves data from the World Bank API, processes it using Python, stores it in PostgreSQL and prepares an analytical dataset for visualization in Tableau Public.
+The project retrieves historical economic data from the World Bank API, processes and cleans it using Python, stores it in PostgreSQL, and generates an analytical dataset for visualization in Tableau Public.
+
+The pipeline is automated, from API extraction to the final dashboard-ready CSV export.
 
 ## Technologies
 
 - Python 3.12
 - World Bank API
 - Pandas
+- Requests
 - PostgreSQL 16
 - SQLAlchemy
-- Docker
+- Docker / Docker Compose
+- Pytest
 - Git / GitHub
 - Tableau Public
 
 ## Data
 
-Five countries:
-- Switzerland (CHE)
-- France (FRA)
-- Germany (DEU)
-- Italy (ITA)
-- United States (USA)
+**Geographical coverage**
 
-Six economic indicators:
+217 individual economies retrieved dynamically from the World Bank API. Aggregate entities are excluded.
+
+**Economic indicators**
+
+Six indicators are collected:
+
 - GDP
 - GDP per capita
 - GDP growth
@@ -34,7 +38,9 @@ Six economic indicators:
 - Unemployment
 - Population
 
-Historical coverage: 2000–2025.
+**Historical coverage:** 2000–2025.
+
+**Data volume:** 33,852 observations before analytical aggregation (based on the current extraction).
 
 ## Project Structure
 
@@ -42,9 +48,13 @@ Historical coverage: 2000–2025.
 data_engineer_project/
 ├── data/
 │   ├── raw/
+│   │   └── world_bank_raw.json
 │   └── processed/
+│       ├── world_bank_data.csv
+│       └── economic_dashboard.csv
 ├── notebooks/
 ├── src/
+│   ├── __init__.py
 │   ├── extract.py
 │   ├── transform.py
 │   ├── load.py
@@ -52,6 +62,9 @@ data_engineer_project/
 ├── sql/
 │   └── create_economic_view.sql
 ├── tests/
+│   ├── test_extract.py
+│   ├── test_transform.py
+│   └── test_load.py
 ├── .env.example
 ├── .gitignore
 ├── docker-compose.yml
@@ -83,11 +96,23 @@ pip install -r requirements.txt
 
 ### 4. Configure environment variables
 
+Create a local environment file:
+
 ```bash
 cp .env.example .env
 ```
 
 Update `.env` with your local database credentials.
+
+Example configuration:
+
+```dotenv
+DB_HOST=localhost
+DB_PORT=5433
+DB_NAME=world_bank_db
+DB_USER=data_user
+DB_PASSWORD=your_local_password
+```
 
 ### 5. Start PostgreSQL
 
@@ -97,44 +122,101 @@ Make sure Docker Desktop is running.
 docker compose up -d
 ```
 
-### 6. Run the data pipeline
+### 6. Run the complete data pipeline
 
-Extract data from the World Bank API:
-
-```bash
-python -m src.extract
-```
-
-Transform the raw data:
+Execute the following command from the project root:
 
 ```bash
-python -m src.transform
+python -m src.main
 ```
 
-Load the processed data into PostgreSQL:
+The pipeline automatically performs the following steps:
+
+1. **Extract:** Retrieves individual economies and six economic indicators from the World Bank API.
+2. **Transform:** Cleans, validates, removes duplicate observations and structures the raw data.
+3. **Load:** Loads the processed observations into PostgreSQL.
+4. **Create analytical view:** Recreates the SQL view `vw_economic_indicators`.
+5. **Export:** Generates the dashboard-ready CSV file for Tableau Public.
+
+### 7. Run automated tests
+
+Execute:
 
 ```bash
-python -m src.load
+python -m pytest -v
 ```
 
-### 7. Create the analytical SQL view
+The test suite covers:
 
-```bash
-docker exec -i world_bank_postgres psql -U data_user -d world_bank_db < sql/create_economic_view.sql
+- API pagination.
+- Filtering of aggregate economies.
+- Country batching.
+- Data transformation and duplicate removal.
+- Missing values and multiple indicators.
+- Database loading and dashboard CSV export.
+
+## Data Architecture
+
+The project follows a simple extract, transform and load (ETL) architecture.
+
+```text
+World Bank API
+      |
+      v
+Python Extraction
+      |
+      v
+Raw JSON
+      |
+      v
+Python Transformation
+      |
+      v
+Processed CSV
+      |
+      v
+PostgreSQL
+      |
+      v
+Analytical SQL View
+      |
+      v
+Dashboard CSV
+      |
+      v
+Tableau Public
 ```
 
-### 8. Run tests
+## PostgreSQL Database
 
-```bash
-python -m pytest tests/ -v
-```
+The database contains two main analytical objects:
+
+**1. `world_bank_indicators` — Table**
+
+Stores the processed observations in indicator-based format, with one record per country, indicator and year.
+
+Current volume: 33,852 records.
+
+**2. `vw_economic_indicators` — SQL View**
+
+Transforms the indicator-based dataset into a country-year structure.
+
+It provides one row per country and year, with the six economic indicators represented as separate columns.
+
+Current volume: 5,642 records.
 
 ## Analytical Dataset
 
-The SQL view `vw_economic_indicators` transforms the indicator-based dataset into a country-year structure.
+The final dataset is exported to:
 
-It provides one row per country and year, with economic indicators represented as separate columns.
+```text
+data/processed/economic_dashboard.csv
+```
+
+It contains the analytical country-year structure and is designed for use in Tableau Public.
 
 ## Visualization
 
-Tableau Public is used to create interactive visualizations comparing economic indicators across the five countries.
+Tableau Public is used to create interactive visualizations and compare economic indicators across individual economies.
+
+The dashboard-ready CSV is generated automatically by the Python pipeline, allowing the Tableau data source to be refreshed after subsequent extractions.
