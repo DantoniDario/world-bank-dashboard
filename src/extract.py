@@ -1,13 +1,20 @@
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 import requests
-import json
-from pathlib import Path
-from datetime import datetime, timezone
 
-# Project configuration
+# --------------------------------------------------
+# PROJECT CONFIGURATION
+# --------------------------------------------------
+
 BASE_URL = "https://api.worldbank.org/v2"
 
-COUNTRIES = ["CHE", "FRA", "DEU", "ITA", "USA"]
+START_YEAR = 2000
+END_YEAR = 2025
 
 INDICATORS = {
     "NY.GDP.MKTP.CD": "GDP",
@@ -15,58 +22,63 @@ INDICATORS = {
     "NY.GDP.MKTP.KD.ZG": "GDP growth",
     "FP.CPI.TOTL.ZG": "Inflation",
     "SL.UEM.TOTL.ZS": "Unemployment",
-    "SP.POP.TOTL": "Population"
+    "SP.POP.TOTL": "Population",
 }
 
-# Project root directory
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
 RAW_FOLDER = PROJECT_ROOT / "data" / "raw"
 
+# Reuse one HTTP session for all API requests
+session = requests.Session()
 
-def extract_indicator(indicator_code):
+retry_strategy = Retry(
+    total=3,
+    connect=3,
+    read=3,
+    status=3,
+    backoff_factor=1,
+    status_forcelist=[429, 500, 502, 503, 504],
+    allowed_methods=["GET"],
+)
 
-    url = (
-        f"{BASE_URL}/country/"
-        f"{';'.join(COUNTRIES)}/indicator/"
-        f"{indicator_code}"
-    )
+adapter = HTTPAdapter(max_retries=retry_strategy)
 
-    params = {
-        "format": "json",
-        "per_page": 1000,
-        "date": "2000:2025"
-    }
+session.mount("https://", adapter)
+session.mount("http://", adapter)
 
-    response = requests.get(
-        url,
-        params=params,
-        timeout=60
-    )
 
+# --------------------------------------------------
+# GENERIC API PAGINATION
+# --------------------------------------------------
+
+def fetch_all_pages(url, params):
+    """Retrieve all pages returned by a World Bank API endpoint."""
+
+    params = params.copy()
+    params["format"] = "json"
+    params["per_page"] = 1000
+    params["page"] = 1
+
+    response = session.get(url, params=params, timeout=(15, 120))
     response.raise_for_status()
 
     result = response.json()
 
-    if not result or len(result) < 2:
+    if not result or len(result) < 2 or result[0] is None:
         return []
 
     metadata = result[0]
     observations = result[1] or []
 
-    # Handle pagination
     total_pages = metadata.get("pages", 1)
+
+    print(f"Total API pages: {total_pages}")
 
     for page in range(2, total_pages + 1):
 
         params["page"] = page
 
-        response = requests.get(
-            url,
-            params=params,
-            timeout=60
-        )
-
+        response = session.get(url, params=params, timeout=(15, 120))
         response.raise_for_status()
 
         page_result = response.json()
@@ -77,23 +89,116 @@ def extract_indicator(indicator_code):
     return observations
 
 
+# --------------------------------------------------
+# GET ALL INDIVIDUAL ECONOMIES
+# --------------------------------------------------
+
+def get_country_codes():
+    """Retrieve individual economies and exclude aggregate entities."""
+
+    print("Retrieving World Bank economy list...")
+
+    url = f"{BASE_URL}/country"
+
+    economies = fetch_all_pages(url, {})
+
+    country_codes = []
+
+    for economy in economies:
+
+        # Aggregates have region.id = "NA"
+        if economy.get("region", {}).get("id") == "NA":
+            continue
+
+        iso3_code = economy.get("id")
+
+        if iso3_code:
+            country_codes.append(iso3_code)
+
+    country_codes.sort()
+
+    print(f"Found {len(country_codes)} individual economies.")
+
+    return country_codes
+
+
+# --------------------------------------------------
+# EXTRACT INDICATOR DATA
+# --------------------------------------------------
+
+
+def extract_indicator(indicator_code, country_codes):
+
+    print(f"\nExtracting indicator: {indicator_code}")
+
+    # Split countries into batches of 20
+    batch_size = 20
+
+    observations = []
+
+    batches = [
+        country_codes[i:i + batch_size]
+        for i in range(0, len(country_codes), batch_size)
+    ]
+
+    print(f"Total batches: {len(batches)}")
+
+    for batch_number, batch in enumerate(batches, start=1):
+
+        print(
+            f"Processing batch {batch_number}/{len(batches)} "
+            f"({len(batch)} economies)..."
+        )
+
+        url = (
+            f"{BASE_URL}/country/"
+            f"{';'.join(batch)}/indicator/"
+            f"{indicator_code}"
+        )
+
+        params = {
+            "date": f"{START_YEAR}:{END_YEAR}"
+        }
+
+        batch_observations = fetch_all_pages(url, params)
+
+        observations.extend(batch_observations)
+
+        print(
+            f"Batch {batch_number} completed: "
+            f"{len(batch_observations)} observations"
+        )
+
+    print(f"Total observations: {len(observations)}")
+
+    return observations
+
+# --------------------------------------------------
+# MAIN EXTRACTION PROCESS
+# --------------------------------------------------
+
 def main():
 
     RAW_FOLDER.mkdir(parents=True, exist_ok=True)
 
+    # Step 1: Retrieve all individual economies
+    country_codes = get_country_codes()
+
+    if not country_codes:
+        raise RuntimeError("No individual economies were retrieved.")
+
+    # Step 2: Extract all indicators
     raw_data = {}
 
     for code, name in INDICATORS.items():
 
-        print(f"Extracting {name}...")
+        print(f"\nProcessing {name}...")
 
-        observations = extract_indicator(code)
+        observations = extract_indicator(code, country_codes)
 
         raw_data[code] = observations
 
-        print(f"Retrieved {len(observations)} observations")
-
-    # Save original API observations
+    # Step 3: Save raw API observations
     output_file = RAW_FOLDER / "world_bank_raw.json"
 
     with open(output_file, "w", encoding="utf-8") as file:
@@ -101,14 +206,20 @@ def main():
         json.dump(
             {
                 "extracted_at": datetime.now(timezone.utc).isoformat(),
-                "data": raw_data
+                "countries": country_codes,
+                "indicators": INDICATORS,
+                "start_year": START_YEAR,
+                "end_year": END_YEAR,
+                "data": raw_data,
             },
             file,
             indent=4,
-            ensure_ascii=False
+            ensure_ascii=False,
         )
 
     print("\nExtraction completed!")
+    print(f"Economies: {len(country_codes)}")
+    print(f"Indicators: {len(INDICATORS)}")
     print(f"File saved at: {output_file}")
 
 
