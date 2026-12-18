@@ -265,6 +265,8 @@ It contains the analytical country-year structure and is designed for use in Tab
 
 ## Visualization
 
+[![World Bank Economic Dashboard](images/dashboard.png)](https://public.tableau.com/shared/6TXJ5NBWM?:display_count=n&:origin=viz_share_link)
+
 Tableau Public is used to create interactive visualizations and compare economic indicators across individual economies.
 
 The dashboard-ready CSV is generated automatically by the Python pipeline, allowing the Tableau data source to be refreshed after subsequent extractions.
